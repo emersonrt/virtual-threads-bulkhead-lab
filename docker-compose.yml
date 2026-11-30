@@ -1,0 +1,118 @@
+name: payments-lab
+
+# Variants of the same image: only environment variables change.
+# Run one at a time (they share host ports 8081/9091):
+#   docker compose up -d app-virtual-bulkhead
+
+x-common-env: &common-env
+  DB_URL: jdbc:postgresql://postgres:5432/payments
+  PAYMENT_PROVIDER_URL: http://payment-provider:8080
+
+x-app: &app
+  build: ./app
+  image: payments-lab:latest
+  profiles: [app]            # not started by a plain `docker compose up`
+  depends_on:
+    postgres: { condition: service_healthy }
+    payment-provider: { condition: service_started }
+  ports: ["8081:8080", "9091:9090"]   # host 8081 (api) and 9091 (actuator)
+  networks:
+    default:
+      aliases: [app]         # k6 always targets http://app:8080, whatever the variant
+  deploy:
+    resources:
+      limits:                # small on purpose: the effects show up at laptop scale
+        cpus: "2"
+        memory: 512M
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: payments
+      POSTGRES_USER: payments
+      POSTGRES_PASSWORD: payments
+    ports: ["5432:5432"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "payments"]
+      interval: 2s
+      retries: 15
+
+  payment-provider:
+    image: wiremock/wiremock:3.13.1
+    # Async responses: a delayed response does not hold a Jetty thread, so the mock is never the bottleneck.
+    command: >
+      --async-response-enabled=true --async-response-threads=100
+      --container-threads=400 --no-request-journal --disable-request-logging
+    volumes: ["./payment-provider-mock/mappings:/home/wiremock/mappings:ro"]
+    ports: ["8089:8080"]
+
+  # Platform threads: Tomcat's pool of 200 threads runs requests and caps concurrency.
+  app-platform:
+    <<: *app
+    environment:
+      <<: *common-env
+      VIRTUAL_THREADS: "false"
+      INBOUND_MODE: filter          # limit off; the filter only counts requests in flight
+
+  # Virtual threads, no limit: the cap the thread pool gave for free is gone.
+  app-virtual:
+    <<: *app
+    environment:
+      <<: *common-env
+      VIRTUAL_THREADS: "true"
+      INBOUND_MODE: filter          # limit off; the filter only counts requests in flight
+
+  # Chosen design: limit on Tomcat's executor (waits before the request is parsed),
+  # 500 ms deadline, then 503 + Retry-After. Connector capped at 2,000 connections.
+  app-virtual-executor:
+    <<: *app
+    environment:
+      <<: *common-env
+      VIRTUAL_THREADS: "true"
+      INBOUND_MODE: executor
+      INBOUND_MAX_CONCURRENT: "200"
+      MAX_CONNECTIONS: "2000"
+
+  # Chosen design + bulkhead on the payment provider (Spring's @ConcurrencyLimit, reject when full).
+  app-virtual-bulkhead:
+    <<: *app
+    environment:
+      <<: *common-env
+      VIRTUAL_THREADS: "true"
+      INBOUND_MODE: executor
+      INBOUND_MAX_CONCURRENT: "200"
+      MAX_CONNECTIONS: "2000"
+      PROVIDER_BULKHEAD_MAX_CONCURRENT: "150"
+
+  # --- Comparison variants ---------------------------------------------------------------
+
+  # Same limit and deadline, but the request waits in a servlet filter, after Tomcat parses it.
+  app-virtual-filter:
+    <<: *app
+    environment:
+      <<: *common-env
+      VIRTUAL_THREADS: "true"
+      INBOUND_MODE: filter
+      INBOUND_MAX_CONCURRENT: "200"
+      MAX_CONNECTIONS: "2000"
+
+  # The reference POC's design: executor limit that waits forever, default connector (8,192).
+  app-virtual-executor-unbounded:
+    <<: *app
+    environment:
+      <<: *common-env
+      VIRTUAL_THREADS: "true"
+      INBOUND_MODE: executor
+      INBOUND_MAX_CONCURRENT: "200"
+      INBOUND_MAX_WAIT: "-1ms"
+
+  # Waits forever in the servlet filter: shows what an unbounded queue costs after parsing.
+  app-virtual-filter-unbounded:
+    <<: *app
+    environment:
+      <<: *common-env
+      VIRTUAL_THREADS: "true"
+      INBOUND_MODE: filter
+      INBOUND_MAX_CONCURRENT: "200"
+      INBOUND_MAX_WAIT: "-1ms"

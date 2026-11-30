@@ -1,0 +1,17 @@
+{
+  "name": "Authorize payment (normal latency)",
+  "request": {
+    "method": "POST",
+    "urlPath": "/v1/authorizations"
+  },
+  "response": {
+    "status": 200,
+    "headers": { "Content-Type": "application/json" },
+    "jsonBody": {
+      "authorizationId": "{{randomValue type='UUID'}}",
+      "status": "APPROVED"
+    },
+    "transformers": ["response-template"],
+    "delayDistribution": { "type": "lognormal", "median": 150, "sigma": 0.1 }
+  }
+}
