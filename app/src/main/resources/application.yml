@@ -1,0 +1,46 @@
+# Every knob that changes between variants is an environment variable.
+# The code is the same for all four variants (see docker-compose.yml).
+
+spring:
+  application:
+    name: payments-lab
+  threads:
+    virtual:
+      enabled: ${VIRTUAL_THREADS:false}
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/payments}
+    username: payments
+    password: payments
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:20}
+      connection-timeout: 2000 # ms; default is 30 s: fail fast instead of piling up waiters
+  sql:
+    init:
+      mode: always             # lab only: schema.sql recreates and seeds the table on startup
+
+server:
+  port: 8080
+  tomcat:
+    max-connections: ${MAX_CONNECTIONS:8192}  # Tomcat default; each open connection costs ~17 KB of heap
+    threads:
+      max: 200                 # Tomcat default, explicit because the platform variant depends on it
+
+lab:
+  inbound-limit:
+    mode: ${INBOUND_MODE:executor}                     # executor: waits before Tomcat parses the request | filter: after
+    max-concurrent: ${INBOUND_MAX_CONCURRENT:0}        # 0 = no limit
+    max-wait: ${INBOUND_MAX_WAIT:500ms}                # then 503; negative = wait forever (reference POC behavior)
+  provider-bulkhead:                                   # Spring's @ConcurrencyLimit on PaymentProviderClient
+    max-concurrent: ${PROVIDER_BULKHEAD_MAX_CONCURRENT:-1} # -1 = no limit (0 would reject everything)
+  payment-provider:
+    base-url: ${PAYMENT_PROVIDER_URL:http://localhost:8089}
+    connect-timeout: 1s
+    read-timeout: 5s
+
+management:
+  server:
+    port: 9090                 # separate port: metrics and health never compete with the load
+  endpoints:
+    web:
+      exposure:
+        include: health,metrics
