@@ -11,10 +11,11 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/// Two endpoints with different dependencies, which is what makes the bulkhead visible:
-///
-/// - `POST /payments` calls the external provider (~150 ms) and writes to Postgres;
-/// - `GET /payments/{id}` only reads from Postgres (~1 ms).
+/**
+ * Two endpoints with different dependencies, which is what makes the bulkhead visible:
+ * {@code POST /payments} calls the external provider (~150 ms) and writes to Postgres, while
+ * {@code GET /payments/{id}} only reads from Postgres (~1 ms).
+ */
 @RestController
 @RequestMapping("/payments")
 class PaymentController {

@@ -43,7 +43,8 @@ Same limit (200), same 2 vCPU / 512 MB container, open-model load (see the READM
   filter answers 503 for marked requests.
 - **Connector capped at 2,000 connections** (`server.tomcat.max-connections`): each open connection
   costs ~17 KB of heap even when idle; excess connections wait in the kernel's accept queue, off-heap.
-- The filter mode stays available (`lab.inbound-limit.mode=filter`) as a comparison variant.
+- The filter mode stays available (`lab.inbound-limit.mode=filter`, package `concurrency.comparison`) as a
+  comparison variant; it is not loaded by default.
 
 Sizing: the limit is the smallest of what the heap, the CPU and the dependencies allow. Here the CPU
 processes ~900 req/s at ~0.16 s each, so ~150 requests in flight keep it busy; 200 leaves headroom.

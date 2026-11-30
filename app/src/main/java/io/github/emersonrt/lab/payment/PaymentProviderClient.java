@@ -17,14 +17,17 @@ import org.springframework.resilience.annotation.ConcurrencyLimit.ThrottlePolicy
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
-/// Client for the external payment provider (a WireMock stub in this project).
-///
-/// **Bulkhead:** Spring Framework 7's `@ConcurrencyLimit`, placed on the _class_. At class level,
-/// every method of this bean shares one budget, so the limit applies to the dependency as a whole,
-/// no matter how many endpoints call it. With `REJECT`, a call over the limit fails at once with
-/// `InvocationRejectedException` (mapped to 503) instead of queueing behind a slow provider.
-///
-/// `-1` means no limit; `0` would mean "reject everything".
+/**
+ * Client for the external payment provider (a WireMock stub in this project).
+ *
+ * <p>Bulkhead: Spring Framework 7's {@code @ConcurrencyLimit}, placed on the class. At class level,
+ * every method of this bean shares one budget, so the limit applies to the dependency as a whole,
+ * no matter how many endpoints call it. With {@code REJECT}, a call over the limit fails at once
+ * with {@code InvocationRejectedException} (mapped to 503) instead of queueing behind a slow
+ * provider.
+ *
+ * <p>{@code -1} means no limit; {@code 0} would mean "reject everything".
+ */
 @Component
 @ConcurrencyLimit(limitString = "${lab.provider-bulkhead.max-concurrent}", policy = ThrottlePolicy.REJECT)
 public class PaymentProviderClient {

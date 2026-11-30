@@ -8,18 +8,21 @@ import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 
-/// Caps how many requests the service processes at the same time: the inbound limit.
-///
-/// A caller over the limit waits up to `maxWait` for a free slot and is then rejected. The wait is
-/// bounded on purpose: without a deadline the queue grows past the client's timeout, and the service
-/// spends its capacity on requests nobody is waiting for (measured: 5× fewer useful responses).
-///
-/// Hand-rolled because it has to run before Spring MVC (on Tomcat's executor, or in a servlet
-/// filter). Annotations such as `@ConcurrencyLimit` run on a bean method, after the request has
-/// been read and parsed.
-///
-/// `maxConcurrent <= 0` means "no limit". The limiter still counts requests in flight, so the
-/// unlimited variants expose the same metrics.
+/**
+ * Caps how many requests the service processes at the same time: the inbound limit.
+ *
+ * <p>A caller over the limit waits up to {@code maxWait} for a free slot and is then rejected. The
+ * wait is bounded on purpose: without a deadline the queue grows past the client's timeout, and the
+ * service spends its capacity on requests nobody is waiting for (measured: 5× fewer useful
+ * responses).
+ *
+ * <p>Hand-rolled because it has to run before Spring MVC (on Tomcat's executor, or in a servlet
+ * filter). Annotations such as {@code @ConcurrencyLimit} run on a bean method, after the request
+ * has been read and parsed.
+ *
+ * <p>{@code maxConcurrent <= 0} means "no limit". The limiter still counts requests in flight, so
+ * the unlimited variants expose the same metrics.
+ */
 public final class ConcurrencyLimiter {
 
     private final int maxConcurrent;
@@ -47,11 +50,13 @@ public final class ConcurrencyLimiter {
                 .register(registry);
     }
 
-    /// Takes a slot, waiting at most `maxWait`. Every `true` must be paired with [#release()].
-    /// Waiting parks a virtual thread; it does not hold a carrier thread.
-    ///
-    /// A negative `maxWait` waits as long as it takes and never rejects: the reference POC's
-    /// behavior, kept so both designs can be measured with the same metrics.
+    /**
+     * Takes a slot, waiting at most {@code maxWait}. Every {@code true} must be paired with
+     * {@link #release()}. Waiting parks a virtual thread; it does not hold a carrier thread.
+     *
+     * <p>A negative {@code maxWait} waits as long as it takes and never rejects: the reference
+     * POC's behavior, kept so both designs can be measured with the same metrics.
+     */
     public boolean tryAcquire() {
         if (maxWaitNanos < 0) {
             permits.acquireUninterruptibly();

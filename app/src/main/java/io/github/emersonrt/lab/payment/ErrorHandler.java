@@ -27,7 +27,7 @@ class ErrorHandler {
                 .register(registry);
     }
 
-    /// Provider bulkhead full: fail fast and tell the client when to come back.
+    /** Provider bulkhead full: fail fast and tell the client when to come back. */
     @ExceptionHandler(InvocationRejectedException.class)
     ResponseEntity<ProblemDetail> bulkheadFull(InvocationRejectedException e) {
         bulkheadRejections.increment();
@@ -36,7 +36,7 @@ class ErrorHandler {
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).header("Retry-After", "1").body(problem);
     }
 
-    /// Provider timed out or returned an error.
+    /** Provider timed out or returned an error. */
     @ExceptionHandler(RestClientException.class)
     ProblemDetail providerFailed(RestClientException e) {
         log.debug("Payment provider call failed: {}", e.toString()); // debug: under failure this fires per request

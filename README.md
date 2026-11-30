@@ -61,6 +61,10 @@ flowchart LR
 
 Endpoints: `POST /payments` calls the provider and inserts a row; `GET /payments/{id}` only reads.
 
+The servlet-filter mode ([`concurrency/comparison`](app/src/main/java/io/github/emersonrt/lab/concurrency/comparison))
+exists only for the benchmark: it backs the filter variants, and with the limit off it counts requests in flight
+for the `platform` and `virtual` baselines. With the default configuration it is not loaded.
+
 **Sizing (Little's Law).** The limit is the smallest of what the heap, the CPU and the dependencies allow.
 Here 2 vCPU process ~900 req/s at ~0.16 s each, so ~150 requests in flight keep the CPU busy: the inbound
 limit is 200. Bulkhead: 300 payments/s × 0.19 s (provider p99) ≈ 57 calls, ×2.5 headroom = 150. Deadline: a
