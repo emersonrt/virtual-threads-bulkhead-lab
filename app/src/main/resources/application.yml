@@ -1,5 +1,5 @@
 # Every knob that changes between variants is an environment variable.
-# The code is the same for all four variants (see docker-compose.yml).
+# The code is the same for every variant (see docker-compose.yml).
 
 spring:
   application:

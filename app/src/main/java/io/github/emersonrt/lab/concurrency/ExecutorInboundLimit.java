@@ -18,20 +18,21 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
 import org.springframework.web.filter.OncePerRequestFilter;
 
-/**
- * The inbound limit (default mode): a semaphore around Tomcat's virtual thread executor, with a
- * deadline. Based on the reference POC (github.com/simaoramos/poc-virtual-threads-webflux), plus
- * the deadline it did not have.
- *
- * <p>A request over the limit waits on a parked virtual thread <i>before</i> Tomcat parses it.
- * Measured: ~18 KB of heap per waiting request here, against ~105 KB when the same request waits
- * in a servlet filter (see ADR 0001).
- *
- * <p>At this point there is no HTTP request to answer yet. So when the deadline passes, the task
- * runs with a mark on the thread, Tomcat parses the request, and a minimal filter answers 503.
- * Tomcat processes the request on the same thread that ran the task, so the mark reaches the filter.
- * {@code max-wait < 0} waits forever instead (the reference POC's behavior, for comparison only).
- */
+/// The inbound limit (default mode): a semaphore around Tomcat's virtual thread executor, with a
+/// deadline. Based on the reference POC (github.com/simaoramos/poc-virtual-threads-webflux), plus
+/// the deadline it did not have.
+///
+/// A request over the limit waits on a parked virtual thread _before_ Tomcat parses it. Measured:
+/// ~18 KB of heap per waiting request here, against ~105 KB when the same request waits in a
+/// servlet filter (see ADR 0001).
+///
+/// The semaphore wraps each task Tomcat hands to the executor. With HTTP/1.1 that is one request
+/// per task, so the limit counts requests in progress.
+///
+/// Before the task runs there is no HTTP request to answer. So when the deadline passes, the task
+/// runs with a mark on the thread, Tomcat parses the request, and a minimal filter answers 503.
+/// Tomcat processes the request on the thread that runs the task, so the mark reaches the filter.
+/// `max-wait < 0` waits forever instead (the reference POC's behavior, for comparison only).
 @Configuration
 @ConditionalOnProperty(name = "lab.inbound-limit.mode", havingValue = "executor", matchIfMissing = true)
 class ExecutorInboundLimit {
@@ -50,7 +51,7 @@ class ExecutorInboundLimit {
         return registration;
     }
 
-    /** Runs after the Boot customizer that installs the virtual thread executor. */
+    /// Runs after the Boot customizer that installs the virtual thread executor.
     private record LimitCustomizer(ConcurrencyLimiter limiter)
             implements WebServerFactoryCustomizer<ConfigurableTomcatWebServerFactory>, Ordered {
 

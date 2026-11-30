@@ -9,19 +9,17 @@ import jakarta.servlet.http.HttpServletResponse;
 
 import org.springframework.web.filter.OncePerRequestFilter;
 
-/**
- * Inbound limit in a servlet filter: the alternative to {@link ExecutorInboundLimit}.
- * The request waits after Tomcat has parsed it, which costs more heap per waiting request
- * (measured ~105 KB vs ~18 KB). With a short deadline the queue is small and both perform the same.
- *
- * <p>With platform threads, {@code server.tomcat.threads.max} (200) did two jobs: it ran
- * requests and it capped how many ran at once. Virtual threads keep the first job and drop
- * the second, so under a spike every request enters at once and each one holds buffers,
- * a stack and its objects on the heap. This filter puts the cap back.
- *
- * <p>It runs before Spring MVC, JSON parsing and any business code, so a rejected request
- * costs almost nothing: a short wait, a 503 and a {@code Retry-After} header.
- */
+/// Inbound limit in a servlet filter: the alternative to [ExecutorInboundLimit].
+///
+/// With platform threads, `server.tomcat.threads.max` (200) did two jobs: it ran requests and it
+/// capped how many ran at once. Virtual threads keep the first job and drop the second, so under a
+/// spike every request enters at once and each one holds buffers, a stack and its objects on the
+/// heap. This filter puts the cap back.
+///
+/// It runs before Spring MVC, JSON parsing and any business code, so a rejected request costs a
+/// short wait, header parsing and a 503 with `Retry-After`. But the request waits after Tomcat has
+/// parsed it, which costs more heap per waiting request than the executor (measured ~105 KB vs
+/// ~18 KB). With a short deadline the queue is small and both performed the same.
 public class InboundConcurrencyLimitFilter extends OncePerRequestFilter {
 
     private final ConcurrencyLimiter limiter;

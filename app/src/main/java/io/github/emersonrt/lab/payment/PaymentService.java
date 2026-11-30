@@ -18,14 +18,12 @@ class PaymentService {
         this.repository = repository;
     }
 
-    /**
-     * Authorizes the payment with the provider, then stores it.
-     *
-     * <p>Deliberately <b>not</b> {@code @Transactional}: a transaction around the provider call
-     * would hold a database connection for the whole ~150 ms call. By Little's Law, 1,000
-     * payments/s × 0.15 s = 150 connections busy, far above the pool of 20. Outside the call,
-     * the insert holds a connection for a few milliseconds: 1,000/s × 0.005 s = 5 connections.
-     */
+    /// Authorizes the payment with the provider, then stores it.
+    ///
+    /// Deliberately **not** `@Transactional`: a transaction around the provider call would hold a
+    /// database connection for the whole ~150 ms call. By Little's Law, that is
+    /// 1,000 payments/s × 0.15 s = 150 connections busy, far above the pool of 20. Outside the call,
+    /// the insert holds a connection for a few milliseconds: 1,000/s × 0.005 s = 5 connections.
     Payment create(CreatePaymentRequest request) {
         UUID id = UUID.randomUUID();
         var authorization = provider.authorize(id, request.amount(), request.currency());

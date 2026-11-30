@@ -5,9 +5,10 @@
 //   0s  → 10s     ramp 200 → CREATE_RATE         200 req/s (constant, whole run)
 //   10s → 100s    CREATE_RATE req/s              200 req/s
 //
-// Default CREATE_RATE=1200: 1,400 req/s in total against ~850 req/s of CPU capacity, ~65% over.
-// Calibration probe (virtual-filter): 78% got 503 and successful throughput fell from ~860/s to ~300/s.
+// Default CREATE_RATE=1200: 1,400 req/s in total against ~900 req/s of CPU capacity.
 // Rejecting is cheap, not free: each 503 still costs a connection, header parsing and a response.
+// Measured (5 runs per variant): medians of ~920-950 payments/s, but some runs spiral: with the CPU
+// at 100%, connection holders get descheduled and the database pool runs out. Repeat before concluding.
 
 import { baseOptions, createPayment, readPayment, summary } from '../lib/payments.js';
 
