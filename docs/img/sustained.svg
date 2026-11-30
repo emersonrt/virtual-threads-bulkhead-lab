@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="792" height="230" viewBox="0 0 792 230">
+<style>
+  text { font: 13px -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #57606a; }
+  .ink { fill: #1f2328; } .title { font-size: 15px; font-weight: 600; fill: #1f2328; }
+  .grid { stroke: #d0d7de; } .band { fill: #f47230; fill-opacity: .10; }
+  .deadline { fill: #257de0; } .nodeadline { fill: #f47230; } .bg { fill: #ffffff; }
+  @media (prefers-color-scheme: dark) {
+    .bg { fill: #0d1117; } text { fill: #8d96a0; } .ink, .title { fill: #e6edf3; } .grid { stroke: #30363d; }
+    .band { fill-opacity: .16; } .deadline { fill: #338ced; } .nodeadline { fill: #e76624; }
+  }
+</style>
+<rect class="bg" width="792" height="230" rx="6"/>
+<g transform="translate(16,16)">
+<text class="title" x="0" y="18">Sustained overload: 300 payments/s against a capacity of 200/s</text>
+<text x="230" y="44" class="ink">Useful responses per second</text>
+<text x="495" y="44" class="ink">Wasted work: served after the client gave up</text>
+<text class="ink" x="0" y="70">virtual-executor</text><text x="0" y="85">500 ms deadline, waits on executor</text>
+<rect class="deadline" x="230" y="62" width="185.0" height="18" rx="3"/>
+<text class="ink" x="421.0" y="76">253/s</text>
+<rect class="deadline" x="495" y="62" width="2.0" height="18" rx="3"/>
+<text class="ink" x="503.0" y="76">0</text>
+<text class="ink" x="0" y="104">virtual-filter</text><text x="0" y="119">500 ms deadline, waits in filter</text>
+<rect class="deadline" x="230" y="96" width="184.9" height="18" rx="3"/>
+<text class="ink" x="420.9" y="110">253/s</text>
+<rect class="deadline" x="495" y="96" width="2.0" height="18" rx="3"/>
+<text class="ink" x="503.0" y="110">0</text>
+<text class="ink" x="0" y="138">platform</text><text x="0" y="153">200 threads, Tomcat queue</text>
+<rect class="nodeadline" x="230" y="130" width="36.6" height="18" rx="3"/>
+<text class="ink" x="272.6" y="144">50/s</text>
+<rect class="nodeadline" x="495" y="130" width="172.5" height="18" rx="3"/>
+<text class="ink" x="673.5" y="144">28,778</text>
+<text class="ink" x="0" y="172">executor, no deadline</text><text x="0" y="187">reference POC design</text>
+<rect class="nodeadline" x="230" y="164" width="36.7" height="18" rx="3"/>
+<text class="ink" x="272.7" y="178">50/s</text>
+<rect class="nodeadline" x="495" y="164" width="175.0" height="18" rx="3"/>
+<text class="ink" x="676.0" y="178">29,190</text>
+</g></svg>
