@@ -26,7 +26,9 @@ When moving to adaptive limits, keep a static ceiling under them:
   the load test. Latency-based algorithms infer saturation from latency, but running out of heap
   is a memory problem. The heap can run out before latency gives a clear signal.
 - **Bulkhead:** this is where adaptive limits fit best. A slow dependency shows up exactly as
-  rising latency, which is the signal the algorithm reads.
+  rising latency, which is the signal the algorithm reads. It also fixes a scaling problem of static
+  limits: a fixed per-pod limit multiplies with the number of replicas, while adaptive limits shrink
+  in every pod as the dependency slows down.
 
 ## Consequences
 

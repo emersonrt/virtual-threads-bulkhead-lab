@@ -13,8 +13,8 @@ import io.micrometer.core.instrument.MeterRegistry;
  *
  * <p>A caller over the limit waits up to {@code maxWait} for a free slot and is then rejected. The
  * wait is bounded on purpose: without a deadline the queue grows past the client's timeout, and the
- * service spends its capacity on requests nobody is waiting for (measured: 5× fewer useful
- * responses).
+ * service spends its capacity on requests nobody is waiting for (measured under sustained overload:
+ * 253 vs 50 responses/s over a 100 s run, with the same CPU).
  *
  * <p>Hand-rolled because it has to run before Spring MVC (on Tomcat's executor, or in a servlet
  * filter). Annotations such as {@code @ConcurrencyLimit} run on a bean method, after the request

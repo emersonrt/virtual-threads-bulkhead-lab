@@ -23,21 +23,21 @@ STYLE = """<style>
 </style>"""
 
 LABEL = {
-    "virtual-executor": ("virtual-executor", "500 ms deadline, waits on executor"),
-    "virtual-filter": ("virtual-filter", "500 ms deadline, waits in filter"),
+    "virtual-executor": ("virtual-executor", "chosen: waits ≤ 500 ms, then 503"),
+    "virtual-filter": ("virtual-filter", "same, waits in a servlet filter"),
     "platform": ("platform", "200 threads, Tomcat queue"),
-    "virtual-executor-unbounded": ("executor, no deadline", "reference POC design"),
+    "virtual-executor-unbounded": ("virtual-executor-unbounded", "waits forever (reference POC)"),
 }
 
 
 def summary(scenario, variant):
+    """Responses/s the client received, and responses per vCPU-second (CPU = mean after the first 15 s)."""
     data = json.loads((RESULTS / scenario / f"{variant}.json").read_text())
-    endpoints = {e["endpoint"]: e for e in data["endpoints"]}
-    ok = sum(e["total"] * e["ok_pct"] / 100 for e in data["endpoints"])
-    server_file = RESULTS / scenario / f"{variant}-server-ok.txt"
-    server = server_file.read_text().strip() if server_file.exists() else ""
-    wasted = max(0, int(server) - round(ok)) if server else 0
-    return endpoints["create"]["ok_per_s"] + endpoints["read"]["ok_per_s"], wasted
+    ok_per_s = sum(e["ok_per_s"] for e in data["endpoints"])
+    rows = csv.DictReader(open(RESULTS / scenario / f"{variant}-metrics.csv"))
+    cpu = [float(r["cpu_pct"]) for r in rows if r["cpu_pct"] and int(r["second"]) >= 15]
+    vcpu = sum(cpu) / len(cpu) / 100 * 2
+    return ok_per_s, ok_per_s / vcpu
 
 
 PAD = 16
@@ -62,12 +62,12 @@ def bars_chart():
     panel = (width - label_w - 40) // 2
     height = top + row_h * len(rows) + 4
     max_ok = max(r[1] for r in rows)
-    max_waste = max(r[2] for r in rows) or 1
+    max_eff = max(r[2] for r in rows)
     svg = open_svg(width, height)
     svg.append('<text class="title" x="0" y="18">Sustained overload: 300 payments/s against a capacity of 200/s</text>')
-    svg.append(f'<text x="{label_w}" y="44" class="ink">Useful responses per second</text>')
-    svg.append(f'<text x="{label_w + panel + 20}" y="44" class="ink">Wasted work: served after the client gave up</text>')
-    for i, (v, ok, waste) in enumerate(rows):
+    svg.append(f'<text x="{label_w}" y="44" class="ink">Responses/s the client received</text>')
+    svg.append(f'<text x="{label_w + panel + 20}" y="44" class="ink">Responses per vCPU-second</text>')
+    for i, (v, ok, eff) in enumerate(rows):
         y = top + i * row_h
         cls = "deadline" if v in ("virtual-executor", "virtual-filter") else "nodeadline"
         name, sub = LABEL[v]
@@ -76,9 +76,9 @@ def bars_chart():
         svg.append(f'<rect class="{cls}" x="{label_w}" y="{y + 4}" width="{w1:.1f}" height="18" rx="3"/>')
         svg.append(f'<text class="ink" x="{label_w + w1 + 6:.1f}" y="{y + 18}">{ok:,.0f}/s</text>')
         x2 = label_w + panel + 20
-        w2 = max(2, (panel - 70) * waste / max_waste)
+        w2 = (panel - 60) * eff / max_eff
         svg.append(f'<rect class="{cls}" x="{x2}" y="{y + 4}" width="{w2:.1f}" height="18" rx="3"/>')
-        svg.append(f'<text class="ink" x="{x2 + w2 + 6:.1f}" y="{y + 18}">{waste:,}</text>')
+        svg.append(f'<text class="ink" x="{x2 + w2 + 6:.1f}" y="{y + 18}">{eff:,.0f}</text>')
     (OUT / "sustained.svg").write_text(close_svg(svg))
 
 

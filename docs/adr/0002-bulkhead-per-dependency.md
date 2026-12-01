@@ -29,11 +29,15 @@ Size: design peak 300 payments/s × provider p99 ~0.19 s ≈ 57 calls; ×2.5 hea
 
 ## Consequences
 
-- Measured: with the provider at 4 s, reads stayed at **0% rejected** (p99 118 ms), and the provider
-  held at 150 calls in flight (average 148) for the whole slowdown.
+- Measured (1 run): with the provider at 4 s, reads went from 41.7% to **0% rejected** and their p99
+  from 500 ms to 118 ms; the provider held at 150 calls in flight (average 148) for the whole slowdown.
+  Cost: 175 → 167 payments/s (−5%, within run-to-run noise).
 - The bulkhead is also a rate cap: with a healthy provider it allows ~150 / 0.16 s ≈ 940 payments/s.
   Size it against what the provider agreed to handle, not only against your own peak.
 - `@ConcurrencyLimit` has no bounded wait queue (it blocks forever or rejects at once) and exposes no
   metrics. This project adds an in-flight gauge (`lab.provider.in_flight`) and a rejection counter
   (`lab.provider.rejected`). Resilience4j would add `maxWaitDuration` and metrics out of the box.
+- The limit is per instance. With N replicas the provider sees up to N × 150 calls, so the bulkhead
+  protects each pod, not the provider. Protecting the provider as the cluster scales needs adaptive
+  limits per pod ([ADR 0003](0003-static-limits-adaptive-later.md)) or a global limit at the egress.
 - Unlimited is `-1`; `0` means "reject everything".

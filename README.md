@@ -1,39 +1,86 @@
 # Virtual threads need a concurrency limit, and the limit needs a deadline
 
-> Virtual threads don't remove the concurrency limit. They change who sets it: you, or the `OutOfMemoryError`.
+With platform threads, the pool size (200) also capped how many requests ran at once. Virtual threads
+remove that cap. This project measures what should replace it, in a small payments service (Java 25,
+Spring Boot 4.2) under k6 load: throughput, p99, CPU and memory.
 
-A small payments service (Java 25, Spring Boot 4.2) load-tested with k6 to measure how a virtual-thread
-service should limit concurrency: where requests should wait, for how long, and why each dependency
-needs its own bulkhead. Every claim below comes from a measured run.
+**Stack:** Java 25 · Spring Boot 4.2 · Spring `@ConcurrencyLimit` · PostgreSQL · WireMock · k6 · Docker Compose
 
-**Stack:** Java 25 · Spring Boot 4.2 (Tomcat, virtual threads) · Spring `@ConcurrencyLimit` · PostgreSQL ·
-WireMock · k6 (open model) · Docker Compose
+## What is compared
+
+Same app and container (2 vCPU, 512 MB); only configuration changes. The **deadline** is the longest a
+request may wait for a free slot.
+
+| Variant | Threads | Requests running at once | A request over the limit... |
+|---|---|---|---|
+| `platform` | 200 platform threads | ≤ 200 (the pool) | waits in Tomcat's queue, no deadline |
+| `virtual` | virtual | unlimited | — |
+| **`virtual-executor`** (chosen) | virtual | ≤ 200 | waits ≤ 500 ms *before Tomcat parses the HTTP request*, then gets `503` |
+| `virtual-filter` | virtual | ≤ 200 | waits ≤ 500 ms *in a servlet filter*, after parsing, then `503` |
+| `virtual-executor-unbounded` | virtual | ≤ 200 | waits forever, before parsing ([reference POC](https://github.com/simaoramos/poc-virtual-threads-webflux)) |
+| `virtual-filter-unbounded` | virtual | ≤ 200 | waits forever in a servlet filter |
+| `virtual-bulkhead` | virtual | `virtual-executor` + at most 150 calls to the payment provider | provider calls over 150 get `503` at once |
+
+Two questions: does the limit need a deadline, and does it matter **where** the request waits?
+
+**Metrics.** *Responses/s*: successful responses (201/200) the client received; `503`s and timeouts are not
+counted. *Answered within 2 s*: share of all requests sent. *Responses per vCPU-s*: responses/s ÷ vCPUs the
+app used. Latency percentiles cover successful responses. Client timeout: 5 s everywhere.
 
 ## Results
 
-<p align="center"><img src="docs/img/sustained.svg" alt="Sustained overload: useful responses per second and wasted work per variant"></p>
+<p align="center"><img src="docs/img/sustained.svg" alt="Sustained overload: responses per second and responses per vCPU-second per variant"></p>
+
+**Sustained overload:** 300 payments/s + 100 reads/s, provider at 1 s. With 200 slots and a 1 s provider,
+the service can complete ~200 payments/s (Little's Law: slots ÷ latency), so a third of the load is excess.
+
+| Variant | Runs | Responses/s | Answered within 2 s | Payments p99 | CPU | Responses per vCPU-s |
+|---|--:|--:|--:|--:|--:|--:|
+| **virtual-executor** | 1 | **253** | **66%** | **1.6 s** | 0.56 vCPU | **450** |
+| virtual-filter | 1 | 253 | 66% | 1.6 s | 0.57 vCPU | 441 |
+| virtual-executor-unbounded | 4 | 40–50 | 6–8% | ≥ 4.9 s * | 0.52–0.79 vCPU | 51–98 |
+| platform | 1 | 50 | 7% | ≥ 4.9 s * | 0.54 vCPU | 93 |
+
+\* A lower bound: 82–88% of requests hit the 5 s client timeout, so the real wait is longer. The unbounded
+variant was repeated for the memory test (finding 4); the chart shows one run of each.
+
+**Slow provider:** 300 payments/s + 300 reads/s; the provider goes from 150 ms to 4 s for 60 s (1 run each).
+
 <p align="center"><img src="docs/img/slow-provider.svg" alt="Requests in flight per second while the payment provider slows down"></p>
 
-1. **Without a limit, a slow dependency kills the service.** The provider went from 150 ms to 4 s with
-   no change in traffic. Requests in flight went from ~50 to 1,366 (Little's Law: in flight = rate × latency),
-   and the JVM died with `OutOfMemoryError`.
-2. **A limit without a deadline is a thread pool again.** Under sustained overload, the reference design
-   (semaphore that waits forever) behaved exactly like 200 platform threads: the queue grew past the
-   client timeout, 88% of requests timed out, and the server spent its capacity on **29,190 responses
-   nobody received**.
-3. **A 500 ms deadline with a fast `503` delivered 5× more useful responses** (253/s vs 50/s) with zero
-   wasted work, under the same load.
-4. **Where the request waits matters in proportion to the queue.** With a deadline, waiting on Tomcat's
-   executor and in a servlet filter performed the same in every scenario. Without one, a request waiting
-   in the filter costs ~105 KB of heap against ~18 KB on the executor; the filter ran out of memory in
-   3 of 3 runs, the executor in 0 of 3.
-5. **The bulkhead protects the endpoints that don't use the slow dependency.** With the provider at 4 s,
-   reads went from **41.7% rejected** (inbound limit only) to **0%**, with a p99 of 118 ms.
-6. **Retries don't create capacity.** With a deadline they only delayed the final answer; without one they
-   made the collapse worse (2.6 requests per user action).
-7. **Near CPU saturation, one run lies.** One run showed a 2.8× difference between two designs; over five
-   runs the medians were equal (953 vs 923 payments/s). The system is metastable: with the CPU at 100%,
-   connection holders get descheduled, the database pool runs out, and some runs spiral.
+| Variant | Answered within 2 s | Reads rejected | Reads p99 | Outcome |
+|---|--:|--:|--:|---|
+| virtual | 35% | 0% (52% timed out or failed) | 3.5 s | `OutOfMemoryError` at 1,366 in flight |
+| platform | 15% | 0% (77% timed out) | 2.7 s | timeouts |
+| virtual-executor | 49% | 41.7% | 0.5 s | sheds load |
+| virtual-filter | 49% | 41.5% | 0.5 s | sheds load |
+| **virtual-bulkhead** | **70%** | **0%** | **0.12 s** | reads unaffected |
+
+`platform` was already at 200 in flight and ~100% CPU before the slowdown: at 600 req/s it ran out of CPU
+on its own (1 run; not investigated further).
+
+## Findings
+
+1. **The deadline decides the outcome.** Without it, the queue passes the client timeout after ~15 s and
+   the server spends the same CPU on responses nobody receives: 253 vs 50 responses/s. With it, p99 =
+   service time + at most 500 ms.
+2. **Virtual threads alone add nothing at the same limit.** `platform` and `virtual-executor-unbounded`
+   are the same 200-slot queue: 50 vs 40–50 responses/s. Virtual threads make a *higher* limit cheap.
+3. **Without any limit, the heap runs out.** In flight = rate × latency: 300 payments/s × 4 s ≈ 1,200, plus reads.
+4. **Where it waits only matters when the wait is unbounded.** A request waiting after parsing holds
+   ~105 KB of heap vs ~18 KB before it (heap histogram after a full GC). With a 500 ms deadline only ~100
+   requests wait, and both places performed the same.
+5. **A bulkhead per dependency** keeps a slow provider from starving reads, which never call it.
+
+| Other scenarios | Result |
+|---|---|
+| Unbounded wait, sustained overload (3–4 runs) | `virtual-filter-unbounded` ran out of memory 3 of 3 times; `virtual-executor-unbounded` 0 of 4 |
+| CPU overload: 1,400 req/s, provider 150 ms (5 runs each) | `virtual-executor` median 953 payments/s, `virtual-filter` 923: a tie; 2 of 10 runs degraded |
+| Burst: three 3 s spikes to 280/s (1 run each) | `virtual-executor-unbounded` 0% rejected, p99 2.6 s; `virtual-executor` 5% rejected, p99 1.5 s. The one case for a queue |
+
+**In production:** size the deadline from the client's budget (wait ≤ client timeout − service time; 500 ms
+is conservative). Don't rely on CPU autoscaling: CPU stayed at ~30% during the overload. A per-pod bulkhead
+protects the pod, not the provider: with N replicas the provider sees N × 150 calls.
 
 ## Design
 
@@ -52,136 +99,38 @@ flowchart LR
     pool --> pg[(PostgreSQL)]
 ```
 
-| Layer | Protects | Where | Measured cost / effect |
-|---|---|---|---|
-| Connector limit | heap: each open connection costs ~17 KB, even idle | `server.tomcat.max-connections` | excess waits in the kernel, off-heap |
-| Inbound limit + deadline | heap and latency: bounds requests in progress and the queue | semaphore on Tomcat's virtual thread executor ([`ExecutorInboundLimit`](app/src/main/java/io/github/emersonrt/lab/concurrency/ExecutorInboundLimit.java)) | ~18 KB per waiting request; 503 after 500 ms |
-| Bulkhead per dependency | isolation: a slow provider can't take every slot | `@ConcurrencyLimit` on [`PaymentProviderClient`](app/src/main/java/io/github/emersonrt/lab/payment/PaymentProviderClient.java) | reads 41.7% → 0% rejected |
-| Short transactions | the database pool | provider call outside the transaction ([`PaymentService`](app/src/main/java/io/github/emersonrt/lab/payment/PaymentService.java)) | a connection is held for the insert (~ms), not the 150 ms call |
-
-Endpoints: `POST /payments` calls the provider and inserts a row; `GET /payments/{id}` only reads.
-
+The limit wraps Tomcat's virtual-thread executor ([`ExecutorInboundLimit`](app/src/main/java/io/github/emersonrt/lab/concurrency/ExecutorInboundLimit.java));
+the bulkhead is Spring's `@ConcurrencyLimit` on [`PaymentProviderClient`](app/src/main/java/io/github/emersonrt/lab/payment/PaymentProviderClient.java).
 The servlet-filter mode ([`concurrency/comparison`](app/src/main/java/io/github/emersonrt/lab/concurrency/comparison))
-exists only for the benchmark: it backs the filter variants, and with the limit off it counts requests in flight
-for the `platform` and `virtual` baselines. With the default configuration it is not loaded.
+exists only for the comparison and is not loaded by default.
 
-**Sizing (Little's Law).** The limit is the smallest of what the heap, the CPU and the dependencies allow.
-Here 2 vCPU process ~900 req/s at ~0.16 s each, so ~150 requests in flight keep the CPU busy: the inbound
-limit is 200. Bulkhead: 300 payments/s × 0.19 s (provider p99) ≈ 57 calls, ×2.5 headroom = 150. Deadline: a
-small fraction of the client's timeout (500 ms vs 5 s).
-
-## Scenarios
-
-All scenarios use k6's **open model** (`*-arrival-rate`): requests arrive at a fixed rate whatever the
-service does, like real traffic. A closed model ("N users in a loop") caps the queue at N and hides the
-failure modes above. Client timeout 5 s. Each variant runs on a fresh container after 60 s of unmeasured
-JIT warm-up.
-
-| Scenario | Load | Bottleneck | Question |
-|---|---|---|---|
-| [`slow-provider`](k6/scenarios/slow-provider.js) | 300 + 300 req/s; provider 150 ms → 4 s for 60 s | dependency | isolation, OOM |
-| [`sustained`](k6/scenarios/sustained.js) | 300 payments/s vs capacity 200/s (provider 1 s), 90 s | inbound limit | queue vs reject |
-| [`burst`](k6/scenarios/burst.js) | 100/s with three 3 s spikes to 280/s (provider 1 s) | inbound limit | can a queue absorb a burst? |
-| [`cpu-overload`](k6/scenarios/cpu-overload.js) | 1,400 req/s, provider 150 ms | CPU | what does rejecting cost? |
-
-**Variants** (same image, only environment variables change, see [`docker-compose.yml`](docker-compose.yml)):
-`platform` (200 platform threads) · `virtual` (no limit) · `virtual-executor` (**chosen design**) ·
-`virtual-bulkhead` (chosen design + bulkhead) · comparison: `virtual-filter`, `virtual-executor-unbounded`
-(the reference POC's design), `virtual-filter-unbounded`.
-
-<details>
-<summary><b>All results</b></summary>
-
-**Slow provider** (300 payments/s + 300 reads/s, provider at 4 s from ~30 s to ~90 s)
-
-| Variant | Payments | Reads | Peak in flight | OOM |
-|---|---|---|--:|---|
-| platform | 78% timed out | 77% timed out | 200 | no |
-| virtual | 63% failed | 52% failed | 1,366 | **yes** |
-| virtual-filter | 41% rejected (503) | 41.6% rejected | 200 | no |
-| virtual-executor | 41% rejected (503) | 41.7% rejected, p99 500 ms | 200 | no |
-| virtual-bulkhead | 44% rejected (503) | **0% rejected, p99 118 ms** | 194 | no |
-
-**Sustained overload** (300 payments/s + 100 reads/s, capacity 200/s)
-
-| Variant | Useful responses/s | Payments p99 | Rejected (503) | Timed out | Served after client gave up |
-|---|--:|--:|--:|--:|--:|
-| virtual-executor | 253 | 1.6 s | 33% | 0% | 0 |
-| virtual-filter | 253 | 1.6 s | 33% | 0% | 0 |
-| platform | 50 | 4.9 s | 0% | 88% | 28,778 |
-| virtual-executor-unbounded | 50 | 5.0 s | 0% | 88% | 29,190 |
-| virtual-filter-unbounded | 45 | 4.9 s | 0% | 89% | n/a (OOM in 3 of 3 runs) |
-
-**Sustained overload with client retries** (2 retries, exponential backoff + jitter, honoring `Retry-After`)
-
-| Variant | Useful responses/s | Requests per user action | Payments p99 | Served after client gave up |
-|---|--:|--:|--:|--:|
-| virtual-executor | 254 | 2.07 | 5.2 s | 0 |
-| virtual-executor-unbounded | 45 | 2.61 | 4.9 s | 24,394 (and 11,464 actions k6 could not send) |
-
-**Unbounded queue, where it lives** (sustained overload, live heap after a full GC, 3 runs each)
-
-| Variant | ~1,100 waiting | ~2,900 waiting | Queue at the end | OOM |
-|---|--:|--:|---|---|
-| virtual-filter-unbounded | 163–194 MB | 353 MB | dies at 2,000–3,000 | 3 of 3 |
-| virtual-executor-unbounded | 80–86 MB | ~100 MB | ~8,000 (connector limit), ~200 MB | 0 of 3 |
-
-**Burst** (three 3 s spikes the CPU could drain before the client timeout)
-
-| Variant | Payments rejected | Payments p99 | Reads p99 |
-|---|--:|--:|--:|
-| virtual-executor | 5.1% | 1.5 s | 500 ms |
-| virtual-filter | 4.9% | 1.5 s | 500 ms |
-| virtual-executor-unbounded | 0% | 2.6 s | 1.5 s |
-| platform | 0% | 3.5 s | 2.1 s |
-
-The one case where a queue without a deadline wins: a burst short enough to drain before clients give up.
-It pays in latency, and reads wait in the same queue as payments.
-
-**CPU overload** (1,400 req/s, 5 runs per variant, payments/s): virtual-executor 883, 748, 953, 996, 1,057
-(median 953) · virtual-filter 309, 923, 965, 915, 1,018 (median 923). Every run saturated the database pool;
-the low runs are the ones that spiraled.
-
-</details>
+Load uses k6's open model (requests arrive at a fixed rate, like real traffic), 60 s of JIT warm-up and a
+fresh container per variant. Scenarios: [`sustained`](k6/scenarios/sustained.js),
+[`slow-provider`](k6/scenarios/slow-provider.js), [`burst`](k6/scenarios/burst.js),
+[`cpu-overload`](k6/scenarios/cpu-overload.js).
 
 ## Run it
 
-Requirements: Docker (~6 GB of memory for its VM), `curl`, `jq`. Java and k6 run in containers.
+Requirements: Docker (~6 GB of memory for its VM), `curl`, `jq`.
 
 ```bash
-scripts/benchmark.sh slow-provider                                  # default variants
-scripts/benchmark.sh sustained virtual-executor virtual-executor-unbounded
-RETRIES=2 RESULTS_SUFFIX=-retries scripts/benchmark.sh sustained     # client retries
-python3 scripts/charts.py                                           # redraw docs/img
+scripts/benchmark.sh sustained virtual-executor virtual-executor-unbounded   # results/sustained/
+python3 scripts/charts.py                                                    # redraw docs/img
 ```
 
-Each run writes `results/<scenario>/`: a summary table, the k6 summary per variant, and a per-second CSV
-(heap, CPU, requests in flight, connections waiting for the pool). By hand:
+## Decisions and limitations
 
-```bash
-docker compose up -d app-virtual-bulkhead        # API on :8081, actuator on :9091
-curl -X POST localhost:8081/payments -H 'Content-Type: application/json' -d '{"amount": 12.50, "currency": "BRL"}'
-curl 'localhost:9091/actuator/metrics/lab.concurrency.in_flight?tag=limiter:inbound'
-```
+ADRs: [0001 limit with a deadline](docs/adr/0001-inbound-limit-on-the-executor-with-a-deadline.md) ·
+[0002 bulkhead per dependency](docs/adr/0002-bulkhead-per-dependency.md) ·
+[0003 static limits, adaptive next](docs/adr/0003-static-limits-adaptive-later.md) ·
+[0004 timeouts and retries](docs/adr/0004-timeouts-and-retries-across-layers.md)
 
-## Design decisions
-
-- [ADR 0001](docs/adr/0001-inbound-limit-on-the-executor-with-a-deadline.md): inbound limit on Tomcat's executor, with a deadline
-- [ADR 0002](docs/adr/0002-bulkhead-per-dependency.md): bulkhead per dependency, with Spring's `@ConcurrencyLimit`
-- [ADR 0003](docs/adr/0003-static-limits-adaptive-later.md): static limits now, adaptive limits (Netflix `concurrency-limits`, Envoy) next
-- [ADR 0004](docs/adr/0004-timeouts-and-retries-across-layers.md): timeouts and retries across layers
-
-## Limitations
-
-- Local benchmark: the app (2 vCPU, 512 MB, 384 MB heap, SerialGC by JVM ergonomics), Postgres, WireMock and
-  k6 share one machine. The numbers show the method and the relative differences, not production capacity.
-- One run per variant, except where stated. Differences near CPU saturation need repeated runs (finding 7).
-- `POST /payments` is not idempotent, so client retries can create duplicates. A real service needs an
-  `Idempotency-Key` ([ADR 0004](docs/adr/0004-timeouts-and-retries-across-layers.md)).
+- Mostly one run per variant; only large effects are claimed. Latency covers successful responses only.
+- One machine: app, Postgres, WireMock and k6 share it. The numbers are relative, not production capacity.
+- `POST /payments` is not idempotent; client retries can create duplicates.
 
 ## Credits
 
 Built on [simaoramos/poc-virtual-threads-webflux](https://github.com/simaoramos/poc-virtual-threads-webflux),
 which showed the `OutOfMemoryError` with unlimited virtual threads and limited concurrency on Tomcat's
-executor. This project adds the deadline, the bulkhead, a database, open-model load and the measurements
-comparing where and how long requests wait.
+executor. This project adds the deadline, the bulkhead, a database and the measurements.

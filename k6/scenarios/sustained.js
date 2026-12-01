@@ -9,7 +9,7 @@
 //   10s → 100s    CREATE_RATE req/s              100 req/s
 //
 // Default CREATE_RATE=300: 100 payments/s more than the limit can hold. A queue grows by ~100/s and
-// passes the 5 s client timeout after ~40 s; from then on, a queued request is likely to be served
+// passes the 5 s client timeout after ~15 s; from then on, a queued request is likely to be served
 // after its client gave up. A fast-reject limit answers the excess with 503 instead.
 // RETRIES=2 adds client retries (backoff + jitter, honoring Retry-After).
 

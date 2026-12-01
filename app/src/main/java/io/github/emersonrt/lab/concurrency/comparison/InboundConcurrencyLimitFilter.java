@@ -26,7 +26,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
  * <p>It runs before Spring MVC, JSON parsing and any business code, so a rejected request costs a
  * short wait, header parsing and a 503 with {@code Retry-After}. But the request waits after Tomcat
  * has parsed it, which costs more heap per waiting request than the executor (measured ~105 KB vs
- * ~18 KB). With a short deadline the queue is small and both performed the same.
+ * ~18 KB). With a short deadline the queue is small and both performed the same (see ADR 0001).
  */
 public class InboundConcurrencyLimitFilter extends OncePerRequestFilter {
 
